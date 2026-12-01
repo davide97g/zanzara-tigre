@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#14122b" />
+    <title>Zanzara Tigre</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Permanent+Marker&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --ink: #14122b;
+        --pad-h: calc(clamp(96px, 16vh, 132px) + env(safe-area-inset-bottom));
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0d0b1f;
+        overflow: hidden;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      body.has-pad {
+        align-items: flex-start;
+        padding-bottom: var(--pad-h);
+        box-sizing: border-box;
+        -webkit-touch-callout: none;
+      }
+      canvas {
+        display: block;
+      }
+      /* barra comandi sui telefoni: sotto il campo di gioco, il dito non copre mai la zanzara */
+      .pad {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: var(--pad-h);
+        box-sizing: border-box;
+        padding: 14px max(14px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+        display: grid;
+        background: #2a2350;
+        border-top: 4px solid var(--ink);
+        touch-action: none;
+      }
+      .pad[hidden] {
+        display: none;
+      }
+      .pad button {
+        font: 30px/1 "Lilita One", sans-serif;
+        letter-spacing: 2px;
+        color: #fff;
+        -webkit-text-stroke: 1.5px var(--ink);
+        paint-order: stroke fill;
+        background: #ff4f8b;
+        border: 3px solid var(--ink);
+        border-radius: 22px;
+        box-shadow: 0 6px 0 var(--ink);
+        margin-bottom: 6px;
+        padding: 0;
+        touch-action: none;
+        -webkit-tap-highlight-color: transparent;
+        transition: transform 0.05s, box-shadow 0.05s;
+      }
+      .pad button.is-down {
+        transform: translateY(5px);
+        box-shadow: 0 1px 0 var(--ink);
+      }
+      .mute {
+        position: fixed;
+        z-index: 5;
+        display: grid;
+        place-items: center;
+        padding: 0;
+        border: 2px solid var(--ink);
+        border-radius: 30%;
+        background: #fff;
+        box-shadow: 0 2px 0 var(--ink);
+        cursor: pointer;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .mute svg {
+        width: 62%;
+        height: 62%;
+        fill: var(--ink);
+      }
+      .mute .off,
+      .mute.is-off .on {
+        display: none;
+      }
+      .mute.is-off .off {
+        display: block;
+      }
+      .mute.is-off {
+        background: #ffd23f;
+      }
+      /* nick prima di giocare: --u = un pixel del gioco in px CSS */
+      .nick {
+        --u: 2px;
+        position: fixed;
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(calc(220 * var(--u)), 92vw);
+        display: grid;
+        gap: calc(5 * var(--u));
+        font: calc(11 * var(--u)) / 1.3 "Lilita One", sans-serif;
+        color: #e6e0ff;
+        text-align: center;
+        -webkit-user-select: text;
+        user-select: text;
+        touch-action: manipulation;
+      }
+      .nick[hidden] {
+        display: none;
+      }
+      .nick label {
+        color: #fff;
+        font-family: "Permanent Marker", cursive;
+        font-size: calc(13 * var(--u));
+        -webkit-text-stroke: calc(1.5 * var(--u)) var(--ink);
+        paint-order: stroke fill;
+        text-shadow: calc(2 * var(--u)) calc(2 * var(--u)) 0 #ff4f8b;
+      }
+      .nick input,
+      .nick button {
+        font: inherit;
+        border-radius: calc(8 * var(--u));
+        border: calc(2 * var(--u)) solid var(--ink);
+        background: #fff;
+        color: var(--ink);
+        padding: calc(5 * var(--u)) calc(6 * var(--u));
+      }
+      .nick input {
+        text-align: center;
+        font-size: max(16px, calc(11 * var(--u)));
+        min-width: 0;
+      }
+      .nick input::placeholder {
+        color: #a99cb8;
+      }
+      .nick input:focus,
+      .nick button:focus-visible {
+        outline: calc(2 * var(--u)) solid #3ef0ff;
+        outline-offset: 0;
+      }
+      .nick .row {
+        display: grid;
+        grid-template-columns: 2fr 1fr;
+        gap: calc(6 * var(--u));
+      }
+      .nick button {
+        cursor: pointer;
+        min-height: 44px;
+        box-shadow: 0 calc(3 * var(--u)) 0 var(--ink);
+      }
+      .nick button[type="submit"] {
+        background: #ff4f8b;
+        color: #fff;
+      }
+      .nick button[type="button"] {
+        background: #ffd23f;
+      }
+      .nick small {
+        font-size: calc(8 * var(--u));
+        color: #fff;
+        line-height: 1.6;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <button type="button" id="mute" class="mute" aria-label="Audio"><svg class="on" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM15 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2zM17.8 5.7a9 9 0 0 1 0 12.6l-1.4-1.4a7 7 0 0 0 0-9.8z" /></svg><svg class="off" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM15.3 8.3l2.2 2.3 2.2-2.3 1.4 1.4-2.2 2.3 2.2 2.3-1.4 1.4-2.2-2.3-2.2 2.3-1.4-1.4 2.2-2.3-2.2-2.3z" /></svg></button>
+    <div id="pad" class="pad" hidden>
+      <button type="button" id="fly" aria-label="Vola">VOLA</button>
+    </div>
+    <form id="nick" class="nick" hidden autocomplete="off">
+      <label for="nick-input">IL TUO NICK</label>
+      <input id="nick-input" name="nick" maxlength="16" placeholder="anonimo" enterkeyhint="go" spellcheck="false" />
+      <div class="row">
+        <button type="submit">GIOCA</button>
+        <button type="button" id="skip">ANONIMO</button>
+      </div>
+      <small>Nick visibile solo a Davide. Classifica pubblica anonima.</small>
+    </form>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
