@@ -16,14 +16,14 @@ Pagina: https://davide97g.itch.io/zanzara-tigre · build con `../tools/itch-push
 ## Testi
 
 **Short description**
-> Una zanzara tigre, una notte d'estate, mille racchette elettriche. Un tasto solo. Giorno 3.
+> Una zanzara tigre, una notte d'estate, mille racchette elettriche. Un tasto solo. Giorno 4.
 
 **Tags**: arcade, one-button, casual, cute, high-score, endless, singleplayer, short, mobile, italian
 
 **Description**
 
 ```
-Giorno 3 di "Videogiochi della mia infanzia": per tutto dicembre rifaccio un gioco a cui giocavo da piccolo, uno al giorno, fino a capodanno. Tutti i giochi: https://videogiochi.davideghiotto.it
+Giorno 4 di "Videogiochi della mia infanzia": per tutto dicembre rifaccio un gioco a cui giocavo da piccolo, uno al giorno, fino a capodanno. Tutti i giochi: https://videogiochi.davideghiotto.it
 
 ZANZARA TIGRE
 Notte d'estate, balconi accesi, geranei e citronella. Tu sei la zanzara tigre e tutto il condominio ti aspetta con la racchetta elettrica in mano. Passa nel varco, non toccare la rete: ZZZAP.
@@ -38,5 +38,5 @@ Ispirato a Flappy Bird (2013, Dong Nguyen). Grafica disegnata nel codice, musica
 
 ---
 
-Day 3 of "Videogames of my childhood". A tiger mosquito on a summer night, dodging electric fly swatters. One button: Space, Up or click to fly.
+Day 4 of "Videogames of my childhood". A tiger mosquito on a summer night, dodging electric fly swatters. One button: Space, Up or click to fly.
 ```
