@@ -68,10 +68,11 @@ function layout() {
 
 // ---------- stato ----------
 type State = "title" | "ready" | "play" | "dying" | "over";
-type Col = { x: number; gy: number; passed: boolean; color: string; spark: number };
+type Col = { x: number; px: number; gy: number; passed: boolean; color: string; spark: number };
 type Part = { x: number; y: number; vx: number; vy: number; life: number; max: number; color: string; size: number; kind: "dot" | "smoke" | "spark" };
 let state: State = "title";
-let z = { y: 260, vy: 0, rot: 0, dead: false, burnt: false, wing: 0 };
+let z = { y: 260, py: 260, vy: 0, rot: 0, prot: 0, dead: false, burnt: false, wing: 0 };
+let pscroll = 0;
 let cols: Col[] = [];
 let parts: Part[] = [];
 let score = 0;
@@ -106,7 +107,7 @@ function saveBest(v: number) {
 }
 
 function reset() {
-  z = { y: FLOOR * 0.45, vy: 0, rot: 0, dead: false, burnt: false, wing: 0 };
+  z = { y: FLOOR * 0.45, py: FLOOR * 0.45, vy: 0, rot: 0, prot: 0, dead: false, burnt: false, wing: 0 };
   cols = [];
   parts = [];
   score = 0;
@@ -124,7 +125,7 @@ function addCol(x: number) {
   let gy = lo + Math.random() * (hi - lo);
   gy = Math.max(lastGy - 165, Math.min(lastGy + 165, gy));
   lastGy = gy;
-  cols.push({ x, gy, passed: false, color: PLASTIC[Math.floor(Math.random() * PLASTIC.length)], spark: Math.random() * 2 });
+  cols.push({ x, px: x, gy, passed: false, color: PLASTIC[Math.floor(Math.random() * PLASTIC.length)], spark: Math.random() * 2 });
 }
 
 // ---------- nick + classifica ----------
@@ -251,6 +252,10 @@ window.addEventListener("resize", () => {
 
 // ---------- simulazione ----------
 function step(dt: number) {
+  z.py = z.y;
+  z.prot = z.rot;
+  pscroll = scroll;
+  for (const c of cols) c.px = c.x;
   time += dt;
   bump = Math.max(0, bump - dt * 4);
   flash = Math.max(0, flash - dt * 3);
@@ -288,7 +293,7 @@ function step(dt: number) {
     z.y = 8;
     z.vy = Math.max(0, z.vy);
   }
-  const want = state === "dying" ? 1.4 : z.vy < 0 ? -0.42 : Math.min(1.35, (z.vy / MAX_FALL) * 1.7 - 0.1);
+  const want = state === "dying" ? 1.4 : z.vy < 0 ? -0.42 : Math.min(0.95, (z.vy / MAX_FALL) * 1.4 - 0.1);
   z.rot += (want - z.rot) * Math.min(1, dt * (z.vy < 0 ? 18 : 6));
 
   if (state === "dying") {
@@ -499,24 +504,12 @@ function drawCity(par: number, slot: number, minH: number, maxH: number, body: s
     const cols = Math.max(1, Math.floor((w - 8) / gx));
     const pad = (w - cols * gx) / 2 + (gx - fw) / 2;
     for (let r = 0, y = top + 10; y + fh < FLOOR - 4; r++, y += gy) {
-      if (layer) {
-        // balconcino
-        g.fillStyle = "rgba(0,0,0,0.22)";
-        g.fillRect(x + 2, y + fh + 4, w - 4, 3);
-      }
       for (let c = 0; c < cols; c++) {
         const k = hash(i * 131 + r * 17 + c, layer + 30);
-        if (k > 0.42) continue;
+        if (k > 0.22) continue;
         const wx = x + pad + c * gx;
-        if (k < 0.05) {
-          const fl = 0.6 + 0.4 * Math.sin(time * 9 + i + c * 3) * Math.sin(time * 2.3 + r);
-          g.fillStyle = `rgba(120,190,255,${0.55 + 0.35 * fl})`;
-        } else g.fillStyle = layer ? "#ffcf6b" : "rgba(255,210,120,0.6)";
+        g.fillStyle = layer ? "rgba(255,207,107,0.85)" : "rgba(255,210,120,0.45)";
         g.fillRect(wx, y, fw, fh);
-        if (layer && k > 0.05) {
-          g.fillStyle = "rgba(255,150,80,0.55)"; // tenda
-          g.fillRect(wx, y, fw * 0.4, fh);
-        }
       }
     }
   }
@@ -545,74 +538,6 @@ function drawGround() {
   g.fillRect(0, y, VW, 6);
   g.fillStyle = INK;
   g.fillRect(0, y - 2, VW, 3);
-  // vasi di gerani e candele alla citronella
-  const slot = 150;
-  const i0 = Math.floor(scroll / slot) - 1;
-  for (let i = i0; i < i0 + Math.ceil(VW / slot) + 3; i++) {
-    const k = hash(i, 77);
-    if (k < 0.25) continue;
-    const x = i * slot - scroll + hash(i, 78) * 60;
-    if (k < 0.45) citronella(x, y);
-    else geranium(x, y, k);
-  }
-}
-
-function geranium(x: number, y: number, k: number) {
-  g.lineWidth = 2;
-  g.strokeStyle = INK;
-  // foglie
-  g.fillStyle = "#2f9a52";
-  for (const [dx, dy, r] of [[-9, -18, 8], [8, -20, 9], [0, -26, 8], [-2, -16, 7]]) {
-    g.beginPath();
-    g.arc(x + dx, y - 8 + dy, r, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-  }
-  g.fillStyle = k > 0.75 ? "#ff3d6e" : "#ff6fb0";
-  for (const [dx, dy] of [[-10, -30], [9, -33], [1, -40]]) {
-    g.beginPath();
-    g.arc(x + dx, y - 8 + dy, 5, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-  }
-  // vaso
-  g.beginPath();
-  g.moveTo(x - 15, y - 14);
-  g.lineTo(x + 15, y - 14);
-  g.lineTo(x + 11, y + 6);
-  g.lineTo(x - 11, y + 6);
-  g.closePath();
-  g.fillStyle = "#b8502f";
-  g.fill();
-  g.stroke();
-  rr(x - 17, y - 18, 34, 7, 3);
-  g.fillStyle = "#d9714a";
-  g.fill();
-  g.stroke();
-}
-
-function citronella(x: number, y: number) {
-  g.lineWidth = 2;
-  g.strokeStyle = INK;
-  rr(x - 12, y - 18, 24, 22, 4);
-  g.fillStyle = "#ffe066";
-  g.fill();
-  g.stroke();
-  g.fillStyle = "#c79a1a";
-  g.fillRect(x - 11, y - 10, 22, 4);
-  // fiammella
-  const f = Math.sin(time * 14 + x) * 1.5;
-  g.beginPath();
-  g.moveTo(x, y - 34 + f);
-  g.quadraticCurveTo(x + 6, y - 24, x, y - 19);
-  g.quadraticCurveTo(x - 6, y - 24, x, y - 34 + f);
-  g.fillStyle = "#ffb12e";
-  g.fill();
-  g.stroke();
-  g.fillStyle = "rgba(255,200,90,0.16)";
-  g.beginPath();
-  g.arc(x, y - 26, 20, 0, Math.PI * 2);
-  g.fill();
 }
 
 // ---------- racchette ----------
@@ -628,19 +553,6 @@ function racket(cx: number, edge: number, dir: 1 | -1, color: string, spark: num
   g.fillStyle = color;
   g.fill();
   g.stroke();
-  // impugnatura scura con bottone rosso
-  const gripY = dir === 1 ? Math.min(edge - HEAD - 24, 60) : Math.max(edge + HEAD + 24, FLOOR - 60);
-  if (dir === 1 ? gripY > 30 : gripY < FLOOR - 30) {
-    rr(cx - HANDLE / 2 - 1, gripY - 22, HANDLE + 2, 44, 6);
-    g.fillStyle = "#2a2544";
-    g.fill();
-    g.stroke();
-    g.beginPath();
-    g.arc(cx, gripY - dir * 12, 4, 0, Math.PI * 2);
-    g.fillStyle = "#ff3d3d";
-    g.fill();
-    g.stroke();
-  }
   // collo
   const ny = dir === 1 ? edge - HEAD : edge + HEAD;
   g.beginPath();
@@ -665,14 +577,14 @@ function racket(cx: number, edge: number, dir: 1 | -1, color: string, spark: num
   g.save();
   g.clip();
   const hot = spark < 0.18;
-  g.strokeStyle = hot ? "rgba(160,250,255,0.95)" : "rgba(62,240,255,0.5)";
+  g.strokeStyle = hot ? "rgba(160,250,255,0.95)" : "rgba(62,240,255,0.35)";
   g.lineWidth = 1.2;
   g.beginPath();
-  for (let x = cx - CW / 2 + 11; x < cx + CW / 2 - 6; x += 6) {
+  for (let x = cx - CW / 2 + 11; x < cx + CW / 2 - 6; x += 8) {
     g.moveTo(x, top);
     g.lineTo(x, top + HEAD);
   }
-  for (let y = top + 11; y < top + HEAD - 6; y += 6) {
+  for (let y = top + 11; y < top + HEAD - 6; y += 8) {
     g.moveTo(cx - CW / 2, y);
     g.lineTo(cx + CW / 2, y);
   }
@@ -700,36 +612,6 @@ function racket(cx: number, edge: number, dir: 1 | -1, color: string, spark: num
   g.arc(cx - CW / 2 + 16, top + 16, 9, Math.PI * 1.05, Math.PI * 1.45);
   g.stroke();
   // mano che regge la racchetta, dal bordo
-  hand(cx, dir === 1 ? Math.min(14, edge - HEAD - 30) : Math.max(FLOOR - 4, edge + HEAD + 30), dir);
-}
-
-function hand(cx: number, y: number, dir: 1 | -1) {
-  if (dir === 1 ? y < -10 : y > FLOOR + 10) return;
-  g.save();
-  g.translate(cx, y);
-  g.scale(1, dir);
-  g.lineWidth = 2.5;
-  g.strokeStyle = INK;
-  // manica del pigiama a righe
-  rr(-15, -40, 30, 26, 6);
-  g.fillStyle = "#8fd0ff";
-  g.fill();
-  g.stroke();
-  g.fillStyle = "#3a8bff";
-  g.fillRect(-13, -32, 26, 4);
-  g.fillRect(-13, -24, 26, 4);
-  // pugno
-  rr(-13, -16, 26, 20, 9);
-  g.fillStyle = "#ffc9a3";
-  g.fill();
-  g.stroke();
-  g.beginPath();
-  for (const x of [-4, 4]) {
-    g.moveTo(x, -6);
-    g.lineTo(x, 3);
-  }
-  g.stroke();
-  g.restore();
 }
 
 // ---------- zanzara tigre ----------
@@ -1042,7 +924,19 @@ function frame(now: number) {
       acc -= DT;
     }
   }
+  // disegno interpolato tra gli ultimi due passi fissi: fluido a qualsiasi refresh (60/120/144 Hz)
+  const a = paused ? 1 : acc / DT;
+  const sy = z.y, sr = z.rot, ss = scroll;
+  const xs = cols.map((c) => c.x);
+  z.y = z.py + (sy - z.py) * a;
+  z.rot = z.prot + (sr - z.prot) * a;
+  scroll = pscroll + (ss - pscroll) * a;
+  cols.forEach((c) => (c.x = c.px + (c.x - c.px) * a));
   draw();
+  z.y = sy;
+  z.rot = sr;
+  scroll = ss;
+  cols.forEach((c, i) => (c.x = xs[i]));
   requestAnimationFrame(frame);
 }
 
@@ -1054,8 +948,8 @@ if (qs.has("via")) {
 } else if (COVER) {
   state = "title";
   cols = [
-    { x: 62, gy: 300, passed: true, color: PLASTIC[2], spark: 0.1 },
-    { x: VW - 62, gy: 250, passed: true, color: PLASTIC[0], spark: 1 },
+    { x: 62, px: 62, gy: 300, passed: true, color: PLASTIC[2], spark: 0.1 },
+    { x: VW - 62, px: VW - 62, gy: 250, passed: true, color: PLASTIC[0], spark: 1 },
   ];
 } else toTitle();
 (window as unknown as { zt: unknown }).zt = {
