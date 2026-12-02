@@ -25,10 +25,28 @@ const INK = "#14122b";
 const FONT = "'Lilita One', sans-serif";
 const MARKER = "'Permanent Marker', cursive";
 const PLASTIC = ["#ffd23f", "#3a8bff", "#ff4f8b", "#3fd27b"];
-const OVER_LINES = ["ZZZAP!", "ALLA GRIGLIA", "CORTOCIRCUITO", "BEN COTTA", "FRITTA E RIFRITTA", "ADDIO PUNTURE"];
-const BONK_LINES = ["SPIACCICATA", "ATTERRAGGIO DURO", "SUL PAVIMENTO", "TERRA TERRA"];
+type Cause = "racket" | "floor" | "smoke" | "uv" | "gecko";
+const LINES: Record<Cause, string[]> = {
+  racket: ["ZZZAP!", "ALLA GRIGLIA", "CORTOCIRCUITO", "BEN COTTA", "FRITTA E RIFRITTA", "ADDIO PUNTURE"],
+  floor: ["SPIACCICATA", "ATTERRAGGIO DURO", "SUL PAVIMENTO", "TERRA TERRA"],
+  smoke: ["AFFUMICATA", "TOSSE TOSSE", "ZAMPIRONATA", "AL FUMO"],
+  uv: ["ABBRONZATA", "TROPPA LUCE", "FULMINATA DAL BLU", "VERSO LA LUCE"],
+  gecko: ["MANGIATA", "SPUNTINO DI GECO", "SLURP!", "IN BOCCA AL GECO"],
+};
+// progressione: ogni 10 punti arriva un ostacolo nuovo, annunciato da un cartello
+const LEVELS: Record<number, string> = {
+  10: "IL VICINO AGITATO",
+  20: "LO ZAMPIRONE",
+  30: "LA LAMPADA BLU",
+  40: "IL GECO",
+  50: "DOPPIA RACCHETTA",
+  60: "TUTTI CONTRO DI TE",
+  100: "È L'ALBA!",
+};
+const EGG_AT = 42; // dopo questa racchetta c'è una finestra aperta...
 const qs = new URLSearchParams(location.search);
 const BOT = qs.has("bot");
+const TURBO = Math.max(1, Math.min(40, Number(qs.get("x")) || 1)); // ?x=10: simulazione accelerata per le prove
 const COVER = qs.has("cover"); // copertina itch: titolo senza form, racchette in scena
 
 // ---------- canvas ----------
@@ -64,11 +82,26 @@ function layout() {
   muteBtn.style.left = `${r.left + (VW - 30) * S}px`;
   muteBtn.style.top = `${r.top + 6 * S}px`;
   skyGrad = null;
+  dawnGrad = null;
 }
 
 // ---------- stato ----------
-type State = "title" | "ready" | "play" | "dying" | "over";
-type Col = { x: number; px: number; gy: number; passed: boolean; color: string; spark: number };
+type State = "title" | "ready" | "play" | "sting" | "dying" | "over";
+type Kind = "fixed" | "shake" | "smoke" | "uv" | "gecko";
+type Col = {
+  x: number;
+  px: number;
+  gy: number; // centro del varco (per "shake" il centro dell'oscillazione)
+  gap: number;
+  kind: Kind;
+  ph: number; // fase dell'animazione dell'ostacolo
+  amp: number; // ampiezza dell'oscillazione (shake)
+  near: number; // margine minimo registrato mentre la zanzara attraversa
+  passed: boolean;
+  color: string;
+  spark: number;
+};
+type Pop = { x: number; y: number; text: string; life: number; color: string; size: number };
 type Part = { x: number; y: number; vx: number; vy: number; life: number; max: number; color: string; size: number; kind: "dot" | "smoke" | "spark" };
 let state: State = "title";
 let z = { y: 260, py: 260, vy: 0, rot: 0, prot: 0, dead: false, burnt: false, wing: 0 };
@@ -89,6 +122,19 @@ let newBest = false;
 let lb: Board | null = null;
 let lbState: "idle" | "loading" | "ok" | "off" = "idle";
 let lastGy = 0;
+let ptime = 0;
+let speed = SPEED;
+let spawned = 0; // racchette create in questa partita
+let nextGap = SPACING;
+let pops: Pop[] = [];
+let banner = { text: "", t: 0 };
+let slow = 0; // secondi reali di rallentatore ("PELO!")
+let cause: Cause = "racket";
+let gold = false; // zanzara dorata dopo l'easter egg
+let egg: { x: number; px: number; y: number; done: boolean } | null = null;
+let stingT = 0;
+const devImg = new Image();
+devImg.src = "art/davide.webp";
 
 function loadBest(): number {
   try {
@@ -113,18 +159,98 @@ function reset() {
   bump = 0;
   newBest = false;
   lastGy = FLOOR * 0.48;
+  speed = SPEED;
+  spawned = 0;
+  pops = [];
+  banner = { text: "", t: 0 };
+  slow = 0;
+  gold = false;
+  egg = null;
+  nextGap = SPACING;
+  const da = Number(qs.get("da")) || 0; // ?da=N: si parte dal punteggio N (prove)
+  score = da;
+  spawned = da;
   let x = VW + 80;
-  for (let i = 0; i < 4; i++, x += SPACING) addCol(x);
+  for (let i = 0; i < 4; i++) {
+    addCol(x);
+    x += nextGap;
+  }
 }
 
-function addCol(x: number) {
-  const lo = GAP / 2 + 46;
-  const hi = FLOOR - GAP / 2 - 34;
-  let gy = lo + Math.random() * (hi - lo);
-  gy = Math.max(lastGy - 165, Math.min(lastGy + 165, gy));
-  lastGy = gy;
-  cols.push({ x, px: x, gy, passed: false, color: PLASTIC[Math.floor(Math.random() * PLASTIC.length)], spark: Math.random() * 2 });
+const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
+
+// quale ostacolo per la racchetta n (0-based): il primo di ogni tipo arriva puntuale, poi si mescolano
+function kindFor(n: number): Kind | "double" {
+  if (n === EGG_AT || n === EGG_AT + 1) return "fixed";
+  const r = Math.random();
+  if (n < 10) return "fixed";
+  if (n < 20) return n === 10 || r < 0.55 ? "shake" : "fixed";
+  if (n < 30) return n === 20 || r < 0.45 ? "smoke" : r < 0.75 ? "shake" : "fixed";
+  if (n < 40) return n === 30 || r < 0.4 ? "uv" : r < 0.6 ? "smoke" : r < 0.8 ? "shake" : "fixed";
+  if (n < 50) return n === 40 || r < 0.4 ? "gecko" : r < 0.55 ? "uv" : r < 0.7 ? "smoke" : r < 0.88 ? "shake" : "fixed";
+  if (n < 60) return n === 50 || r < 0.35 ? "double" : pick<Kind>(["shake", "smoke", "uv", "gecko", "fixed"]);
+  return r < 0.22 ? "double" : pick<Kind>(["shake", "shake", "smoke", "uv", "gecko", "gecko", "fixed"]);
 }
+
+function addCol(x: number, force?: { kind: Kind; gy: number }) {
+  const n = spawned++;
+  const k = force ? force.kind : kindFor(n);
+  if (k === "double") {
+    // due racchette ravvicinate con il varco a zig-zag
+    addCol(x, { kind: "fixed", gy: 0 });
+    const a = cols[cols.length - 1];
+    const dir = a.gy > FLOOR / 2 ? -1 : 1;
+    addCol(x + CW + 46, { kind: "fixed", gy: a.gy + dir * 46 });
+    spawned--; // la doppia conta come due racchette, non tre
+    nextGap = SPACING + 10;
+    return;
+  }
+  // varco che si stringe e distanza che varia con la progressione
+  const t = Math.min(1, n / 70);
+  let gap = 132 - 24 * t;
+  if (k === "smoke" || k === "gecko") gap += 16;
+  if (k === "uv") gap += 10;
+  if (n === 10 || n === 20 || n === 30 || n === 40) gap += 10; // la prima volta un po' più larga
+  const lo = gap / 2 + 46;
+  const hi = FLOOR - gap / 2 - 34;
+  let gy = force?.gy || lo + Math.random() * (hi - lo);
+  if (!force?.gy) gy = Math.max(lastGy - 165, Math.min(lastGy + 165, gy));
+  const amp = k === "shake" ? Math.min(26 + 30 * t, gy - lo + 10, hi - gy + 10) : 0;
+  gy = Math.max(lo, Math.min(hi, gy));
+  lastGy = gy;
+  cols.push({
+    x,
+    px: x,
+    gy,
+    gap,
+    kind: k,
+    ph: Math.random() * Math.PI * 2,
+    amp: Math.max(0, amp),
+    near: 99,
+    passed: false,
+    color: pick(PLASTIC),
+    spark: Math.random() * 2,
+  });
+  nextGap = SPACING + (Math.random() - 0.5) * 40 * t + (k === "gecko" || k === "uv" ? 24 : 0);
+  if (n === EGG_AT) {
+    // la finestra dello sviluppatore, fuori dalla traiettoria naturale
+    nextGap = 250;
+    const up = gy > FLOOR / 2;
+    egg = { x: x + 125, px: x + 125, y: Math.max(70, Math.min(FLOOR - 70, gy + (up ? -115 : 115))), done: false };
+  }
+}
+
+// geometria viva degli ostacoli (dipende dal tempo, così anche il disegno interpolato è fluido)
+const gyOf = (c: Col, t = time) => (c.kind === "shake" ? c.gy + Math.sin(t * 2.4 + c.ph) * c.amp : c.gy);
+const smokeOf = (c: Col, t = time) => (c.kind === "smoke" ? Math.max(0, Math.sin(t * 2.6 + c.ph)) ** 1.5 * c.gap * 0.46 : 0);
+const TONGUE_P = 1.7;
+function tongueOf(c: Col, t = time): { len: number; warn: boolean } {
+  if (c.kind !== "gecko") return { len: 0, warn: false };
+  const p = (((t + c.ph) % TONGUE_P) + TONGUE_P) % TONGUE_P / TONGUE_P;
+  if (p > 0.72 && p < 0.92) return { len: Math.sin(((p - 0.72) / 0.2) * Math.PI) * c.gap * 0.55, warn: true };
+  return { len: 0, warn: p > 0.5 && p <= 0.72 };
+}
+const UV_R = 170;
 
 // ---------- nick + classifica ----------
 const nickForm = document.getElementById("nick") as HTMLFormElement;
@@ -255,7 +381,15 @@ function step(dt: number) {
   z.prot = z.rot;
   pscroll = scroll;
   for (const c of cols) c.px = c.x;
+  if (egg) egg.px = egg.x;
+  ptime = time;
   time += dt;
+  banner.t = Math.max(0, banner.t - dt);
+  for (const p of pops) {
+    p.life -= dt;
+    p.y -= 26 * dt;
+  }
+  pops = pops.filter((p) => p.life > 0);
   bump = Math.max(0, bump - dt * 4);
   flash = Math.max(0, flash - dt * 3);
   shake = Math.max(0, shake - dt * 30);
@@ -285,8 +419,33 @@ function step(dt: number) {
     return;
   }
 
+  if (state === "sting") {
+    // easter egg: tutto fermo mentre lo sviluppatore si gonfia
+    stingT += dt;
+    z.y += (egg!.y - z.y) * Math.min(1, dt * 8);
+    if (stingT > 2.6) {
+      state = "play";
+      gold = true;
+      z.vy = FLAP * 0.7;
+      z.wing = 1;
+    }
+    return;
+  }
+
   // zanzara
   z.vy = Math.min(MAX_FALL, z.vy + GRAV * dt);
+  // la lampada blu attira verso di sé
+  if (state === "play")
+    for (const c of cols) {
+      if (c.kind !== "uv") continue;
+      const dx = c.x - ZX;
+      if (dx < -40 || dx > UV_R) continue;
+      const lampY = c.gy - c.gap / 2 - HEAD / 2;
+      const k = 1 - Math.abs(dx - 30) / (UV_R + 10);
+      if (z.y > lampY) z.vy -= 600 * Math.max(0, k) * dt;
+      if (Math.random() < dt * 30)
+        parts.push({ x: ZX + (Math.random() - 0.5) * 30, y: z.y + (Math.random() - 0.5) * 30, vx: dx * 0.8, vy: (lampY - z.y) * 0.8, life: 0.4, max: 0.4, color: "#c79bff", size: 1.4, kind: "dot" });
+    }
   z.y += z.vy * dt;
   if (z.y < 8) {
     z.y = 8;
@@ -309,42 +468,87 @@ function step(dt: number) {
     return;
   }
 
-  // racchette
-  scroll += SPEED * dt;
+  // racchette: la velocità sale con il punteggio
+  speed = Math.min(180, SPEED + score * 0.85);
+  scroll += speed * dt;
+  if (egg) egg.x -= speed * dt;
   for (const c of cols) {
-    c.x -= SPEED * dt;
+    c.x -= speed * dt;
     c.spark -= dt;
     if (c.spark < 0) c.spark = 0.8 + Math.random() * 2.2;
+    if (!c.passed && Math.abs(c.x - ZX) < CW / 2 + ZR) {
+      const gy = gyOf(c);
+      c.near = Math.min(c.near, z.y - ZR - (gy - c.gap / 2), gy + c.gap / 2 - (z.y + ZR));
+    }
     if (!c.passed && c.x + CW / 2 < ZX - ZR) {
       c.passed = true;
       score++;
       bump = 1;
       sfx.point();
+      if (c.near < 5) pelo();
+      const lv = LEVELS[score];
+      if (lv) {
+        banner = { text: lv, t: 2.4 };
+        sfx.level();
+      }
     }
   }
   if (cols.length && cols[0].x < -CW) cols.shift();
+  if (egg && egg.x < -60) egg = null;
   const last = cols[cols.length - 1];
-  if (last.x < VW + 40) addCol(last.x + SPACING);
+  if (last.x < VW + 40) addCol(last.x + nextGap);
+
+  // easter egg: dentro la finestra aperta
+  if (egg && !egg.done && Math.abs(egg.x - ZX) < 24 && Math.abs(egg.y - z.y) < 26) {
+    egg.done = true;
+    state = "sting";
+    stingT = 0;
+    z.vy = 0;
+    sfx.sting();
+    shake = 5;
+    return;
+  }
 
   // collisioni
   if (z.y + ZR >= FLOOR) {
     z.y = FLOOR - ZR;
-    die(false);
+    die("floor");
     return;
   }
   for (const c of cols) {
     if (Math.abs(c.x - ZX) > CW) continue;
-    const top = c.gy - GAP / 2;
-    const bot = c.gy + GAP / 2;
-    const hit =
+    const gy = gyOf(c);
+    const top = gy - c.gap / 2;
+    const bot = gy + c.gap / 2;
+    const racketHit =
       hitRect(c.x - CW / 2, top - HEAD, CW, HEAD) ||
       hitRect(c.x - HANDLE / 2, -50, HANDLE, top - HEAD + 50) ||
       hitRect(c.x - CW / 2, bot, CW, HEAD) ||
       hitRect(c.x - HANDLE / 2, bot + HEAD, HANDLE, VH);
-    if (hit) {
-      die(true);
+    if (racketHit) {
+      die(c.kind === "uv" && z.y < gy ? "uv" : "racket");
       return;
     }
+    const sm = smokeOf(c);
+    if (sm > 6 && hitRect(c.x - CW / 2 + 6, bot - sm, CW - 12, sm)) {
+      die("smoke");
+      return;
+    }
+    const tg = tongueOf(c);
+    if (tg.len > 4 && hitRect(c.x - 3, top, 7, tg.len)) {
+      die("gecko");
+      return;
+    }
+  }
+}
+
+function pelo() {
+  slow = 0.35;
+  sfx.pelo();
+  pops.push({ x: ZX + 10, y: z.y - 26, text: pick(["PELO!", "PER UN PELO!", "UH!", "CHE BRIVIDO"]), life: 0.9, color: "#3ef0ff", size: 22 });
+  for (let i = 0; i < 10; i++) {
+    const a = Math.random() * Math.PI * 2;
+    parts.push({ x: ZX, y: z.y, vx: Math.cos(a) * 120, vy: Math.sin(a) * 120, life: 0.35, max: 0.35, color: "#fff6a0", size: 1.6, kind: "spark" });
   }
 }
 
@@ -354,18 +558,24 @@ function hitRect(x: number, y: number, w: number, h: number) {
   return (ZX - nx) ** 2 + (z.y - ny) ** 2 < ZR * ZR;
 }
 
-function die(zapped: boolean) {
+function die(why: Cause) {
+  const zapped = why !== "floor";
+  cause = why;
   z.dead = true;
-  z.burnt = zapped;
-  overLine = (zapped ? OVER_LINES : BONK_LINES)[Math.floor(Math.random() * (zapped ? OVER_LINES : BONK_LINES).length)];
+  z.burnt = why === "racket" || why === "uv" || why === "smoke";
+  overLine = pick(LINES[why]);
   if (zapped) {
-    sfx.zap();
-    flash = 1;
-    shake = 9;
+    if (why === "gecko") sfx.slurp();
+    else if (why === "smoke") sfx.cough();
+    else sfx.zap();
+    const electric = why === "racket" || why === "uv";
+    flash = electric ? 1 : 0.3;
+    shake = electric ? 9 : 6;
+    const tint = why === "uv" ? ["#c79bff", "#f0e0ff"] : why === "gecko" ? ["#ff7aa8", "#ffd0e0"] : why === "smoke" ? ["#a99fbf", "#e6e0ff"] : ["#3ef0ff", "#fff6a0"];
     for (let i = 0; i < 26; i++) {
       const a = Math.random() * Math.PI * 2;
       const v = 80 + Math.random() * 220;
-      parts.push({ x: ZX, y: z.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, life: 0.5 + Math.random() * 0.4, max: 0.9, color: Math.random() < 0.5 ? "#3ef0ff" : "#fff6a0", size: 2, kind: "spark" });
+      parts.push({ x: ZX, y: z.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, life: 0.5 + Math.random() * 0.4, max: 0.9, color: tint[i % 2], size: 2, kind: electric ? "spark" : "dot" });
     }
     z.vy = -120;
     state = "dying";
@@ -379,7 +589,9 @@ function die(zapped: boolean) {
   }
 }
 
+const runs: { score: number; cause: Cause; gold: boolean }[] = [];
 function endRun() {
+  runs.push({ score, cause, gold });
   if (score > best) {
     best = score;
     newBest = score > 0;
@@ -389,7 +601,7 @@ function endRun() {
   lbState = "loading";
   const s = score;
   void (async () => {
-    if (s > 0) await submit(s, s, 0);
+    if (s > 0 && !BOT) await submit(s, s, 0);
     await loadBoard();
   })();
 }
@@ -435,6 +647,9 @@ function text(s: string, x: number, y: number, size: number, fill: string, opts:
 // ---------- sfondo ----------
 let skyGrad: CanvasGradient | null = null;
 let moonGlow: CanvasGradient | null = null;
+let dawnGrad: CanvasGradient | null = null;
+// l'alba arriva tra 50 e 100 punti
+const dawnK = () => (state === "title" || state === "ready" ? 0 : Math.max(0, Math.min(1, (score - 50) / 50)));
 const STARS = Array.from({ length: 46 }, (_, i) => ({ x: hash(i, 1), y: hash(i, 2) * 0.55, s: 0.6 + hash(i, 3) * 1.2, p: hash(i, 4) * 6 }));
 
 function drawSky() {
@@ -449,8 +664,27 @@ function drawSky() {
   }
   g.fillStyle = skyGrad;
   g.fillRect(0, 0, VW, FLOOR);
+  const dawn = dawnK();
+  if (dawn > 0) {
+    if (!dawnGrad) {
+      dawnGrad = g.createLinearGradient(0, 0, 0, FLOOR);
+      dawnGrad.addColorStop(0, "#4f78c4");
+      dawnGrad.addColorStop(0.6, "#f2977a");
+      dawnGrad.addColorStop(1, "#ffd98f");
+    }
+    g.globalAlpha = dawn * 0.9;
+    g.fillStyle = dawnGrad;
+    g.fillRect(0, 0, VW, FLOOR);
+    // il sole che spunta dietro i palazzi
+    g.globalAlpha = dawn;
+    g.beginPath();
+    g.arc(VW * 0.3, FLOOR - 60 - dawn * 70, 34, 0, Math.PI * 2);
+    g.fillStyle = "#fff0b0";
+    g.fill();
+  }
+  g.globalAlpha = 1;
   for (const s of STARS) {
-    g.globalAlpha = 0.45 + 0.4 * Math.sin(time * 2 + s.p);
+    g.globalAlpha = (0.45 + 0.4 * Math.sin(time * 2 + s.p)) * (1 - dawn);
     g.fillStyle = "#fff8e0";
     g.fillRect(s.x * VW, s.y * FLOOR, s.s, s.s);
   }
@@ -458,6 +692,7 @@ function drawSky() {
   const mx = VW * 0.76 - (scroll * 0.02) % (VW + 200);
   const my = 92;
   g.save();
+  g.globalAlpha = 1 - dawn * 0.8;
   g.translate(mx < -60 ? mx + VW + 200 : mx, my);
   g.fillStyle = moonGlow!;
   g.fillRect(-90, -90, 180, 180);
@@ -520,6 +755,7 @@ function drawCity(par: number, slot: number, minH: number, maxH: number, body: s
 }
 
 function drawGround() {
+  if (score >= 50 && state !== "title" && state !== "ready") return drawRoof();
   const y = FLOOR;
   g.fillStyle = "#c9653f";
   g.fillRect(0, y, VW, GH);
@@ -615,7 +851,295 @@ function racket(cx: number, edge: number, dir: 1 | -1, color: string, spark: num
   g.beginPath();
   g.arc(cx - CW / 2 + 16, top + 16, 9, Math.PI * 1.05, Math.PI * 1.45);
   g.stroke();
-  // mano che regge la racchetta, dal bordo
+}
+
+// tetto di coppi (dopo 50 punti si sale sui tetti)
+function drawRoof() {
+  const y = FLOOR;
+  g.fillStyle = "#8f3b2a";
+  g.fillRect(0, y, VW, GH);
+  const w = 22;
+  const off = scroll % w;
+  for (let row = 0; row < 4; row++) {
+    const yy = y + 8 + row * 17;
+    const shift = row % 2 ? w / 2 : 0;
+    for (let x = -off - w + shift; x < VW + w; x += w) {
+      g.beginPath();
+      g.ellipse(x + w / 2, yy, w / 2 - 1, 9, 0, Math.PI, 0);
+      g.fillStyle = row % 2 ? "#c4573b" : "#d8694a";
+      g.fill();
+      g.strokeStyle = "rgba(60,18,12,0.55)";
+      g.lineWidth = 2;
+      g.stroke();
+    }
+  }
+  g.fillStyle = INK;
+  g.fillRect(0, y - 2, VW, 3);
+}
+
+// lampada blu ammazza-insetti al posto della racchetta di sopra
+function lamp(cx: number, edge: number) {
+  const top = edge - HEAD;
+  const pulse = 0.75 + 0.25 * Math.sin(time * 9);
+  const glow = g.createRadialGradient(cx, top + HEAD / 2, 8, cx, top + HEAD / 2, 120);
+  glow.addColorStop(0, `rgba(170,110,255,${0.45 * pulse})`);
+  glow.addColorStop(1, "rgba(170,110,255,0)");
+  g.fillStyle = glow;
+  g.fillRect(cx - 120, top + HEAD / 2 - 120, 240, 240);
+  // cavo
+  g.strokeStyle = INK;
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(cx, -10);
+  g.lineTo(cx, top);
+  g.stroke();
+  // corpo
+  rr(cx - CW / 2, top, CW, 14, [8, 8, 2, 2]);
+  g.fillStyle = "#5b5f78";
+  g.fill();
+  g.stroke();
+  rr(cx - CW / 2, top + HEAD - 14, CW, 14, [2, 2, 8, 8]);
+  g.fill();
+  g.stroke();
+  rr(cx - CW / 2 + 5, top + 12, CW - 10, HEAD - 24, 4);
+  g.fillStyle = "#2a1d52";
+  g.fill();
+  g.stroke();
+  // tubi accesi + griglia
+  for (const ox of [-11, 0, 11]) {
+    rr(cx + ox - 3, top + 16, 6, HEAD - 32, 3);
+    g.fillStyle = `rgba(214,170,255,${pulse})`;
+    g.fill();
+  }
+  g.strokeStyle = "rgba(20,18,43,0.8)";
+  g.lineWidth = 1.5;
+  g.beginPath();
+  for (let x = cx - CW / 2 + 9; x < cx + CW / 2 - 6; x += 6) {
+    g.moveTo(x, top + 12);
+    g.lineTo(x, top + HEAD - 12);
+  }
+  g.stroke();
+}
+
+// zampirone acceso sulla racchetta di sotto, con il fumo che sale a ondate
+function zampirone(c: Col, bot: number) {
+  const h = smokeOf(c);
+  const cx = c.x;
+  // fumo
+  for (let i = 0; i < 7; i++) {
+    const k = i / 6;
+    const yy = bot - h * k;
+    const r = 8 + k * 12 + Math.sin(time * 5 + i * 1.7) * 2;
+    g.globalAlpha = Math.min(1, h / 20) * (0.75 - k * 0.3);
+    g.beginPath();
+    g.arc(cx + Math.sin(time * 3 + i) * 7, yy, r, 0, Math.PI * 2);
+    g.fillStyle = i % 2 ? "#b7aed0" : "#d6cfe8";
+    g.fill();
+  }
+  g.globalAlpha = 1;
+  // spirale verde sul piattino
+  g.save();
+  g.translate(cx, bot + 4);
+  g.scale(1, 0.38);
+  g.strokeStyle = INK;
+  g.lineWidth = 7;
+  g.beginPath();
+  for (let a = 0; a < Math.PI * 5; a += 0.2) g.lineTo(Math.cos(a) * a * 1.25, Math.sin(a) * a * 1.25);
+  g.stroke();
+  g.strokeStyle = "#3e9a4a";
+  g.lineWidth = 4;
+  g.stroke();
+  g.restore();
+  const ember = 0.6 + 0.4 * Math.sin(time * 7 + c.ph);
+  g.beginPath();
+  g.arc(cx + 18, bot + 3, 3, 0, Math.PI * 2);
+  g.fillStyle = `rgba(255,${120 + ember * 90},60,1)`;
+  g.fill();
+}
+
+// geco attaccato sotto la racchetta di sopra: quando gli occhi diventano rossi, sta per tirare la lingua
+function gecko(c: Col, top: number) {
+  const tg = tongueOf(c);
+  const cx = c.x;
+  g.save();
+  g.translate(cx, top - 10);
+  g.lineJoin = "round";
+  // coda e zampe sulla rete
+  g.strokeStyle = INK;
+  g.lineWidth = 5;
+  g.beginPath();
+  g.moveTo(0, -10);
+  g.quadraticCurveTo(14, -30, 4, -52);
+  g.stroke();
+  g.strokeStyle = "#7fd05a";
+  g.lineWidth = 2.5;
+  g.stroke();
+  for (const [sx, sy] of [[-1, -16], [1, -16], [-1, 2], [1, 2]]) {
+    g.strokeStyle = INK;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.moveTo(0, sy);
+    g.lineTo(sx * 13, sy + (sy < 0 ? -6 : 4));
+    g.stroke();
+    g.beginPath();
+    g.arc(sx * 13, sy + (sy < 0 ? -6 : 4), 3, 0, Math.PI * 2);
+    g.fillStyle = "#7fd05a";
+    g.fill();
+    g.lineWidth = 1.5;
+    g.stroke();
+  }
+  // corpo + testa verso il basso
+  g.beginPath();
+  g.ellipse(0, -6, 8, 16, 0, 0, Math.PI * 2);
+  g.fillStyle = "#7fd05a";
+  g.fill();
+  g.strokeStyle = INK;
+  g.lineWidth = 2.5;
+  g.stroke();
+  g.fillStyle = "#4e9a3a";
+  for (const [sx, sy] of [[-3, -12], [3, -4], [-2, 2]]) {
+    g.beginPath();
+    g.arc(sx, sy, 1.8, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.beginPath();
+  g.ellipse(0, 12, 9, 8, 0, 0, Math.PI * 2);
+  g.fillStyle = "#7fd05a";
+  g.fill();
+  g.stroke();
+  for (const sx of [-6, 6]) {
+    g.beginPath();
+    g.arc(sx, 13, 4.2, 0, Math.PI * 2);
+    g.fillStyle = tg.warn ? "#ff3b5c" : "#fff";
+    g.fill();
+    g.lineWidth = 1.5;
+    g.stroke();
+    g.beginPath();
+    g.arc(sx, 14.5, tg.warn ? 1.2 : 2.2, 0, Math.PI * 2);
+    g.fillStyle = INK;
+    g.fill();
+  }
+  g.restore();
+  if (tg.len > 0) {
+    // lingua appiccicosa
+    g.strokeStyle = INK;
+    g.lineWidth = 7;
+    g.lineCap = "round";
+    g.beginPath();
+    g.moveTo(cx, top + 8);
+    g.lineTo(cx, top + tg.len);
+    g.stroke();
+    g.strokeStyle = "#ff7aa8";
+    g.lineWidth = 4;
+    g.stroke();
+    g.beginPath();
+    g.arc(cx, top + tg.len, 5, 0, Math.PI * 2);
+    g.fillStyle = "#ff7aa8";
+    g.fill();
+    g.strokeStyle = INK;
+    g.lineWidth = 2;
+    g.stroke();
+  }
+}
+
+// finestra aperta con lo sviluppatore dentro (easter egg)
+function devWindow(x: number, y: number, stung: boolean) {
+  const w = 54;
+  const h = 64;
+  g.save();
+  g.translate(x, y);
+  const glow = 0.5 + 0.5 * Math.sin(time * 3);
+  rr(-w / 2 - 8, -h / 2 - 8, w + 16, h + 18, 6);
+  g.fillStyle = "#3a2f6e";
+  g.fill();
+  g.strokeStyle = INK;
+  g.lineWidth = 3;
+  g.stroke();
+  rr(-w / 2, -h / 2, w, h, 3);
+  g.fillStyle = `rgb(255,${200 + glow * 20},${110 + glow * 20})`;
+  g.fill();
+  g.save();
+  g.clip();
+  if (devImg.complete && devImg.naturalWidth) g.drawImage(devImg, -w / 2 - 2, -h / 2 + 8, w + 4, w + 4);
+  if (stung) bumpOn(-4, -h / 2 + 16, 3.2);
+  // tende rosa
+  g.fillStyle = "#ff8fb4";
+  g.beginPath();
+  g.moveTo(-w / 2, -h / 2);
+  g.quadraticCurveTo(-w / 2 + 14, 0, -w / 2 + 4, h / 2);
+  g.lineTo(-w / 2, h / 2);
+  g.fill();
+  g.beginPath();
+  g.moveTo(w / 2, -h / 2);
+  g.quadraticCurveTo(w / 2 - 14, 0, w / 2 - 4, h / 2);
+  g.lineTo(w / 2, h / 2);
+  g.fill();
+  g.restore();
+  g.strokeStyle = INK;
+  g.lineWidth = 2.5;
+  rr(-w / 2, -h / 2, w, h, 3);
+  g.stroke();
+  // davanzale
+  rr(-w / 2 - 12, h / 2 + 4, w + 24, 7, 3);
+  g.fillStyle = "#e88a5c";
+  g.fill();
+  g.stroke();
+  g.restore();
+}
+
+function bumpOn(x: number, y: number, r: number) {
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fillStyle = "#ff5a6e";
+  g.fill();
+  g.strokeStyle = "#a8203a";
+  g.lineWidth = Math.max(1, r * 0.18);
+  g.stroke();
+  g.beginPath();
+  g.arc(x - r * 0.3, y - r * 0.3, r * 0.3, 0, Math.PI * 2);
+  g.fillStyle = "rgba(255,255,255,0.6)";
+  g.fill();
+}
+
+// la scena dell'easter egg
+function drawSting() {
+  const t = stingT;
+  const a = Math.min(1, t * 4);
+  g.fillStyle = `rgba(13,11,31,${0.7 * a})`;
+  g.fillRect(0, 0, VW, VH);
+  const s = Math.min(1, t * 3);
+  const ease = 1 - Math.pow(1 - s, 3);
+  const size = Math.min(VW - 40, 250) * ease;
+  const cy = 250;
+  g.save();
+  g.translate(VW / 2, cy);
+  g.rotate(Math.sin(t * 20) * 0.03 * Math.max(0, 1 - t));
+  rr(-size / 2 - 10, -size / 2 - 10, size + 20, size + 20, 18);
+  g.fillStyle = "#ffd98f";
+  g.fill();
+  g.strokeStyle = INK;
+  g.lineWidth = 4;
+  g.stroke();
+  if (devImg.complete && devImg.naturalWidth && size > 4) {
+    g.save();
+    rr(-size / 2, -size / 2, size, size, 12);
+    g.clip();
+    g.drawImage(devImg, -size / 2, -size / 2, size, size);
+    // il bernoccolo cresce sulla fronte
+    const b = Math.max(0, Math.min(1, (t - 0.45) * 1.6));
+    if (b > 0) bumpOn(-size * 0.07, -size * 0.335, size * (0.02 + 0.045 * b) * (1 + 0.06 * Math.sin(t * 18)));
+    g.restore();
+  }
+  g.restore();
+  // la zanzara che punge
+  if (t < 0.55) mosquito(VW / 2 + 40 - t * 30, cy - size * 0.32, 0.5, 1.6);
+  else mosquito(VW / 2 + 70 + (t - 0.55) * 160, cy - size * 0.4 - (t - 0.55) * 120, -0.4, 1.6);
+  if (t > 0.5) text("AHIA!", VW / 2 - size * 0.3, cy - size * 0.38, 30, "#ff5a6e", { font: MARKER, shadow: INK });
+  if (t > 0.9) {
+    text("HAI PUNTO", VW / 2, cy + size / 2 + 34, 30, "#fff", { font: MARKER, shadow: "#ff4f8b" });
+    text("LO SVILUPPATORE", VW / 2, cy + size / 2 + 68, 26, "#ffd23f", { font: MARKER, shadow: "#3a8bff" });
+  }
+  if (t > 1.6) text("zanzara d'oro sbloccata", VW / 2, cy + size / 2 + 100, 15, "#ffe28a", { stroke: 3 });
 }
 
 // ---------- zanzara tigre ----------
@@ -625,8 +1149,9 @@ function mosquito(x: number, y: number, rot: number, scale = 1) {
   g.rotate(rot);
   g.scale(scale, scale);
   const burnt = z.burnt && z.dead && scale === 1;
-  const body = burnt ? "#2b2420" : "#1d1b2e";
-  const white = burnt ? "#7a6a5e" : "#f4f1ff";
+  const golden = gold && scale === 1;
+  const body = burnt ? "#2b2420" : golden ? "#c8901a" : "#1d1b2e";
+  const white = burnt ? "#7a6a5e" : golden ? "#fff3b0" : "#f4f1ff";
   g.lineJoin = "round";
   g.lineCap = "round";
   // zampe a bande bianche e nere, lunghe e penzolanti
@@ -763,7 +1288,8 @@ function mosquito(x: number, y: number, rot: number, scale = 1) {
 function drawHud() {
   if (state === "play" || state === "dying") {
     const s = 44 * (1 + bump * 0.25);
-    text(String(score), VW / 2, 58, s, "#fff", { shadow: "#ff4f8b" });
+    text(String(score), VW / 2, 58, s, gold ? "#ffe28a" : "#fff", { shadow: "#ff4f8b" });
+    drawBanner();
   }
   if (state === "ready") {
     text("PRONTA?", VW / 2, 118, 40, "#ffd23f", { font: MARKER, shadow: "#ff4f8b" });
@@ -1044,26 +1570,87 @@ function draw() {
   // foschia calda sopra i tetti
   g.fillStyle = "rgba(255,140,120,0.08)";
   g.fillRect(0, FLOOR - 120, VW, 120);
+  if (egg && egg.x > -60 && egg.x < VW + 60) devWindow(egg.x, egg.y, egg.done);
   if (state !== "title" || COVER) for (const c of cols) {
-    if (c.x < -CW || c.x > VW + CW) continue;
-    racket(c.x, c.gy - GAP / 2, 1, c.color, c.spark);
-    racket(c.x, c.gy + GAP / 2, -1, c.color, c.spark);
+    if (c.x < -CW - 130 || c.x > VW + CW + 130) continue;
+    const gy = gyOf(c);
+    const top = gy - c.gap / 2;
+    const bot = gy + c.gap / 2;
+    if (c.kind === "uv") lamp(c.x, top);
+    else racket(c.x, top, 1, c.color, c.spark);
+    racket(c.x, bot, -1, c.color, c.spark);
+    if (c.kind === "smoke") zampirone(c, bot);
+    if (c.kind === "gecko") gecko(c, top);
+    if (c.kind === "shake") {
+      // mani del vicino che agitano la racchetta (fuori campo, si vedono solo le maniche)
+      g.fillStyle = "#ffcf9e";
+      g.strokeStyle = INK;
+      g.lineWidth = 2.5;
+      rr(c.x - 11, top - HEAD - 30, 22, 18, 8);
+      g.fill();
+      g.stroke();
+      rr(c.x - 14, top - HEAD - 52, 28, 24, 6);
+      g.fillStyle = "#3a8bff";
+      g.fill();
+      g.stroke();
+    }
   }
   drawGround();
   drawParts();
-  mosquito(state === "title" ? VW / 2 - 6 : ZX, state === "title" ? z.y - 10 : z.y, z.rot, state === "title" ? 1.9 : 1);
+  if (gold && state === "play" && Math.random() < 0.5)
+    parts.push({ x: ZX - 8, y: z.y + (Math.random() - 0.5) * 8, vx: -60, vy: (Math.random() - 0.5) * 30, life: 0.4, max: 0.4, color: "#ffe28a", size: 1.5, kind: "dot" });
+  if (state !== "sting") mosquito(state === "title" ? VW / 2 - 6 : ZX, state === "title" ? z.y - 10 : z.y, z.rot, state === "title" ? 1.9 : 1);
+  for (const p of pops) {
+    g.globalAlpha = Math.min(1, p.life * 3);
+    text(p.text, p.x, p.y, p.size, p.color, { font: MARKER, stroke: 4 });
+  }
+  g.globalAlpha = 1;
   if (flash > 0) {
     g.fillStyle = `rgba(220,255,255,${flash * 0.7})`;
     g.fillRect(-20, -20, VW + 40, VH + 40);
   }
+  if (state === "sting") drawSting();
   drawHud();
 }
 
+// cartello del nuovo ostacolo
+function drawBanner() {
+  if (banner.t <= 0) return;
+  const t = 2.4 - banner.t;
+  const inn = Math.min(1, t * 5);
+  const out = Math.min(1, banner.t * 4);
+  const k = Math.min(inn, out);
+  g.save();
+  g.globalAlpha = k;
+  g.translate(VW / 2, 112);
+  g.rotate(-0.04);
+  g.scale(0.7 + 0.3 * (1 - Math.pow(1 - inn, 3)), 0.7 + 0.3 * (1 - Math.pow(1 - inn, 3)));
+  const final = banner.text.startsWith("È");
+  text(final ? "BRAVA!" : "ARRIVA", 0, -16, 14, final ? "#ffd23f" : "#3ef0ff", { stroke: 3 });
+  const size = banner.text.length > 15 ? 24 : 30;
+  text(banner.text, 0, 12, size, "#fff", { font: MARKER, shadow: "#ff4f8b" });
+  g.restore();
+}
+
 // ---------- bot per screenshot e prove (?bot) ----------
+// mira al punto sicuro del prossimo varco: alto sopra il fumo, basso sotto la lingua del geco
+const BOT_EGG = qs.has("egg");
 function bot() {
   if (state !== "play") return;
   const next = cols.find((c) => c.x + CW / 2 > ZX - ZR - 4) ?? cols[0];
-  const target = next.gy + 22;
+  // dove sarà il varco quando la zanzara ci arriva
+  const at = time + Math.max(0, next.x - ZX) / speed;
+  const gy = gyOf(next, at);
+  const top = gy - next.gap / 2;
+  let target = gy + 14;
+  if (next.kind === "smoke") target = top + next.gap * 0.54 - 10;
+  if (next.kind === "uv" || cols.some((c) => c.kind === "uv" && c.x - ZX > -40 && c.x - ZX < UV_R)) target = gy + 34;
+  if (next.kind === "gecko") {
+    let danger = false;
+    for (let k = -0.15; k <= 0.3; k += 0.05) if (tongueOf(next, at + k).len > 0 || tongueOf(next, at + k).warn) danger = true;
+    if (danger) target = gy + next.gap / 2 - 12;
+  }
+  if (BOT_EGG && egg && !egg.done && egg.x > ZX - 20 && next.x > egg.x) target = egg.y + 8;
   if (z.y > target && z.vy > -60) flap();
 }
 
@@ -1071,10 +1658,14 @@ function bot() {
 let last = performance.now();
 let acc = 0;
 function frame(now: number) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  let dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  if (slow > 0) {
+    slow -= dt;
+    dt *= 0.45;
+  }
   if (!paused) {
-    acc += dt;
+    acc += dt * TURBO;
     while (acc >= DT) {
       if (BOT) bot();
       step(DT);
@@ -1083,16 +1674,20 @@ function frame(now: number) {
   }
   // disegno interpolato tra gli ultimi due passi fissi: fluido a qualsiasi refresh (60/120/144 Hz)
   const a = paused ? 1 : acc / DT;
-  const sy = z.y, sr = z.rot, ss = scroll;
+  const sy = z.y, sr = z.rot, ss = scroll, st = time, ex = egg?.x ?? 0;
   const xs = cols.map((c) => c.x);
   z.y = z.py + (sy - z.py) * a;
   z.rot = z.prot + (sr - z.prot) * a;
   scroll = pscroll + (ss - pscroll) * a;
+  time = ptime + (st - ptime) * a;
+  if (egg) egg.x = egg.px + (ex - egg.px) * a;
   cols.forEach((c) => (c.x = c.px + (c.x - c.px) * a));
   draw();
   z.y = sy;
   z.rot = sr;
   scroll = ss;
+  time = st;
+  if (egg) egg.x = ex;
   cols.forEach((c, i) => (c.x = xs[i]));
   requestAnimationFrame(frame);
 }
@@ -1104,9 +1699,10 @@ if (qs.has("via")) {
   state = "ready";
 } else if (COVER) {
   state = "title";
+  const base = { gap: GAP, kind: "fixed" as Kind, ph: 0, amp: 0, near: 99, passed: true };
   cols = [
-    { x: 62, px: 62, gy: 300, passed: true, color: PLASTIC[2], spark: 0.1 },
-    { x: VW - 62, px: VW - 62, gy: 250, passed: true, color: PLASTIC[0], spark: 1 },
+    { ...base, x: 62, px: 62, gy: 300, color: PLASTIC[2], spark: 0.1 },
+    { ...base, x: VW - 62, px: VW - 62, gy: 250, color: PLASTIC[0], spark: 1 },
   ];
 } else toTitle();
 (window as unknown as { zt: unknown }).zt = {
@@ -1116,6 +1712,13 @@ if (qs.has("via")) {
   get score() {
     return score;
   },
+  get cause() {
+    return cause;
+  },
+  get gold() {
+    return gold;
+  },
+  runs,
   press,
 };
 requestAnimationFrame(frame);

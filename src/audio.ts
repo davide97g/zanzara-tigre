@@ -144,6 +144,47 @@ export const sfx = {
     const t = ctx.currentTime;
     [72, 76, 79, 84].forEach((m, i) => osc(sfxBus, "triangle", hz(m), hz(m), t + i * 0.09, 0.3, 0.2));
   },
+  // cartello del nuovo ostacolo: due note in su
+  level() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    osc(sfxBus, "square", hz(79), hz(79), t, 0.1, 0.07);
+    osc(sfxBus, "square", hz(86), hz(86), t + 0.1, 0.22, 0.07);
+    osc(sfxBus, "triangle", hz(67), hz(67), t, 0.3, 0.12);
+  },
+  // passaggio per un pelo: fruscio + campanellino
+  pelo() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    hiss(sfxBus, t, 0.18, 0.2, 4200, 1.2);
+    osc(sfxBus, "sine", hz(96), hz(100), t + 0.03, 0.25, 0.12);
+  },
+  // il geco: lingua che schiocca
+  slurp() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    osc(sfxBus, "sine", 220, 900, t, 0.12, 0.3, 0.002);
+    osc(sfxBus, "sine", 700, 160, t + 0.12, 0.18, 0.25, 0.002);
+    hiss(sfxBus, t + 0.1, 0.1, 0.2, 1200, 2);
+  },
+  // fumo dello zampirone: due colpi di tosse
+  cough() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (const d of [0, 0.2]) {
+      hiss(sfxBus, t + d, 0.14, 0.45, 700, 0.9);
+      osc(sfxBus, "sawtooth", 260, 140, t + d, 0.12, 0.08, 0.003);
+    }
+  },
+  // easter egg: puntura e "ahia" che scende
+  sting() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    osc(sfxBus, "square", 2400, 1800, t, 0.05, 0.1, 0.001);
+    osc(sfxBus, "sawtooth", 520, 180, t + 0.15, 0.6, 0.18, 0.02);
+    osc(sfxBus, "sine", 1040, 360, t + 0.15, 0.6, 0.08, 0.02);
+    [84, 88, 91, 96].forEach((m, i) => osc(sfxBus, "triangle", hz(m), hz(m), t + 1.1 + i * 0.08, 0.3, 0.16));
+  },
 };
 
 // ---------- musica ----------
