@@ -29,7 +29,7 @@ ZANZARA TIGRE
 Notte d'estate, balconi accesi, geranei e citronella. Tu sei la zanzara tigre e tutto il condominio ti aspetta con la racchetta elettrica in mano. Passa nel varco, non toccare la rete: ZZZAP.
 
 CLASSIFICA
-Prima di giocare scegli un nick (o salta). Il miglior punteggio va in classifica: quella pubblica è anonima, il nick lo vedo solo io.
+Prima di giocare scegli un nick (o salta). Il miglior punteggio va in classifica. Il nick compare in classifica (senza nick sei "Zanzara #TAG").
 
 COMANDI
 Spazio, freccia su o click per volare. M audio, P pausa. Da telefono: il pulsante VOLA sotto il gioco.

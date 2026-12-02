@@ -1,5 +1,5 @@
 import { initAudio, isMuted, sfx, startMusic, toggleMute } from "./audio";
-import { board, player, setNick, submit, type Board } from "./scores";
+import { board, displayName, player, setNick, submit, type Board, type Row } from "./scores";
 
 // Zanzara Tigre: una zanzara tigre vola di notte tra i balconi d'estate, schivando le racchette elettriche.
 // Un tasto solo. Tutto disegnato nel codice (stile giocattolo in vinile: contorni spessi, lucidi, colori pieni).
@@ -88,7 +88,6 @@ let best = loadBest();
 let newBest = false;
 let lb: Board | null = null;
 let lbState: "idle" | "loading" | "ok" | "off" = "idle";
-let myRank: number | null = null;
 let lastGy = 0;
 
 function loadBest(): number {
@@ -113,7 +112,6 @@ function reset() {
   score = 0;
   bump = 0;
   newBest = false;
-  myRank = null;
   lastGy = FLOOR * 0.48;
   let x = VW + 80;
   for (let i = 0; i < 4; i++, x += SPACING) addCol(x);
@@ -160,6 +158,7 @@ function toTitle() {
   reset();
   nickInput.value = player().nick || "";
   showForm(true);
+  if (lbState !== "loading" && !BOT && !COVER) void loadBoard();
 }
 function toReady() {
   showForm(false);
@@ -390,10 +389,15 @@ function endRun() {
   lbState = "loading";
   const s = score;
   void (async () => {
-    if (s > 0) myRank = await submit(s, s, 0);
-    lb = await board(5);
-    lbState = lb ? "ok" : "off";
+    if (s > 0) await submit(s, s, 0);
+    await loadBoard();
   })();
+}
+
+async function loadBoard() {
+  const b = await board(10);
+  if (b) lb = b;
+  lbState = lb ? "ok" : "off";
 }
 
 // ---------- disegno: utilità ----------
@@ -402,7 +406,7 @@ function hash(a: number, b = 0) {
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
-function rr(x: number, y: number, w: number, h: number, r: number) {
+function rr(x: number, y: number, w: number, h: number, r: number | number[]) {
   g.beginPath();
   g.roundRect(x, y, w, h, r);
 }
@@ -783,8 +787,8 @@ function drawHud() {
     text("TIGRE", 0, 0, 56, "#ffd23f", { font: MARKER, shadow: "#3a8bff" });
     g.restore();
     if (COVER) return;
-    placeForm(FLOOR * 0.45 + 70);
-    text("tocca (o spazio) per volare", VW / 2, FLOOR - 30, 14, "#e6e0ff", { stroke: 3 });
+    placeForm(FLOOR * 0.45 + 62);
+    drawTitleBoard();
   }
   if (state === "over") drawOver();
   if (paused) {
@@ -802,26 +806,27 @@ function drawOver() {
   g.translate(0, (1 - ease) * 40);
   g.globalAlpha = ease;
   g.save();
-  g.translate(VW / 2, 86);
+  g.translate(VW / 2, 62);
   g.rotate(-0.05);
   text(overLine, 0, 0, overLine.length > 12 ? 30 : 40, "#fff", { font: MARKER, shadow: "#ff4f8b" });
   g.restore();
-  const pw = Math.min(260, VW - 30);
+  const pw = Math.min(290, VW - 20);
   const px = (VW - pw) / 2;
-  rr(px, 120, pw, 268, 18);
-  g.fillStyle = "#fff4e0";
+  const top = 98;
+  rr(px, top, pw, 318, 18);
+  g.fillStyle = PAPER;
   g.fill();
   g.lineWidth = 3;
   g.strokeStyle = INK;
   g.stroke();
-  text("PUNTI", px + pw * 0.28, 146, 16, "#8a6a8f", { stroke: 0 });
-  text("RECORD", px + pw * 0.72, 146, 16, "#8a6a8f", { stroke: 0 });
-  text(String(score), px + pw * 0.28, 178, 38, "#ff4f8b", { stroke: 5 });
-  text(String(best), px + pw * 0.72, 178, 38, "#3a8bff", { stroke: 5 });
+  text("PUNTI", px + 18, top + 18, 13, MUTED, { stroke: 0, align: "left" });
+  text(String(score), px + 18, top + 48, 40, "#ff4f8b", { stroke: 5, align: "left" });
+  text("RECORD", px + pw - 18, top + 18, 13, MUTED, { stroke: 0, align: "right" });
+  text(String(best), px + pw - 18, top + 44, 26, "#3a8bff", { stroke: 4, align: "right" });
   if (newBest) {
     g.save();
-    g.translate(px + pw - 14, 124);
-    g.rotate(0.2 + Math.sin(time * 6) * 0.05);
+    g.translate(px + pw / 2 + 10, top + 30);
+    g.rotate(-0.12 + Math.sin(time * 6) * 0.05);
     rr(-34, -11, 68, 22, 8);
     g.fillStyle = "#ffd23f";
     g.fill();
@@ -830,31 +835,183 @@ function drawOver() {
     text("NUOVO!", 0, 1, 14, INK, { stroke: 0 });
     g.restore();
   }
-  g.fillStyle = "rgba(20,18,43,0.15)";
-  g.fillRect(px + 14, 206, pw - 28, 2);
-  text("CLASSIFICA", VW / 2, 224, 15, INK, { stroke: 0 });
-  if (lbState === "loading") text("...", VW / 2, 270, 18, "#8a6a8f", { stroke: 0 });
-  else if (lbState === "off" || !lb) text("offline", VW / 2, 270, 15, "#8a6a8f", { stroke: 0 });
+  const base = top + 158;
+  if (lbState === "loading" && !lb) text("...", VW / 2, base, 18, MUTED, { stroke: 0 });
+  else if (!lb) text("classifica offline", VW / 2, base, 15, MUTED, { stroke: 0 });
+  else if (!lb.rows.length) text("ancora vuota: sei la prima!", VW / 2, base, 15, MUTED, { stroke: 0 });
   else {
-    lb.rows.slice(0, 5).forEach((r, i) => {
-      const y = 248 + i * 22;
-      const col = r.me ? "#ff4f8b" : INK;
-      text(`${r.rank}.`, px + 30, y, 15, col, { stroke: 0, align: "left" });
-      text(r.me ? "TU" : `#${r.tag}`, px + 58, y, 15, col, { stroke: 0, align: "left" });
-      text(String(r.score), px + pw - 30, y, 15, col, { stroke: 0, align: "right" });
-    });
-    if (!lb.rows.length) text("ancora vuota: sei il primo", VW / 2, 270, 14, "#8a6a8f", { stroke: 0 });
-    const meIn = lb.rows.some((r) => r.me);
-    if (!meIn && lb.me && lb.me.rank) text(`tu: ${lb.me.rank}° con ${lb.me.score}`, VW / 2, 366, 14, "#ff4f8b", { stroke: 0 });
-    else if (myRank) text(`sei ${myRank}° su ${lb.total}`, VW / 2, 366, 14, "#ff4f8b", { stroke: 0 });
+    podium(lb.rows, VW / 2, base, pw - 28, 1);
+    // linea del podio, da bordo a bordo
+    g.fillStyle = INK;
+    g.fillRect(px, base, pw, 3);
+    const step = 20;
+    const slots = 6;
+    const rest = lb.rows.slice(3);
+    const shown = rest.slice(0, slots);
+    const meShown = lb.rows.slice(0, 3 + slots).some((r) => r.me);
+    let y = base + 18;
+    if (!meShown && lb.me?.rank) {
+      for (const r of rest.slice(0, slots - 2)) (listRow(r, px, pw, y), (y += step));
+      text("···", VW / 2, y - 2, 16, MUTED, { stroke: 0 });
+      y += step;
+      listRow({ rank: lb.me.rank, tag: lb.me.tag, name: lb.me.name, score: lb.me.score, me: true }, px, pw, y);
+    } else for (const r of shown) (listRow(r, px, pw, y), (y += step));
+    const ny = top + 304;
+    if (lb.me?.rank === 1) text("Sei in testa!", VW / 2, ny, 14, GREEN, { stroke: 0 });
+    else if (lb.me && lb.next) {
+      const pre = `+${lb.next.score - lb.me.score + 1} punti e superi "`;
+      const post = `" (${lb.next.rank}°)`;
+      g.font = `13px ${FONT}`;
+      const room = pw - 24 - g.measureText(pre + post).width;
+      text(pre + fit(displayName(lb.next), room, 13) + post, VW / 2, ny, 13, GREEN, { stroke: 0 });
+    } else if (!lb.me) text("fai almeno un punto per entrare", VW / 2, ny, 13, MUTED, { stroke: 0 });
   }
   if (overDelay <= 0) {
     g.globalAlpha = 0.6 + 0.4 * Math.sin(time * 5);
-    text(hasPad ? "VOLA PER RIPROVARE" : "SPAZIO PER RIPROVARE", VW / 2, 420, 20, "#fff");
+    text(hasPad ? "VOLA PER RIPROVARE" : "SPAZIO PER RIPROVARE", VW / 2, 436, 20, "#fff");
     g.globalAlpha = 1;
-    if (!hasPad) text("esc: cambia nick", VW / 2, 446, 13, "#e6e0ff", { stroke: 3 });
+    if (!hasPad) text("esc: cambia nick", VW / 2, 457, 13, "#e6e0ff", { stroke: 3 });
   }
   g.restore();
+}
+
+// ---------- classifica: podio (fine partita e titolo) ----------
+const PAPER = "#fff4e0";
+const MUTED = "#8a6a8f";
+const GREEN = "#1f9d55";
+const MEDAL = ["#ffd23f", "#cfd3e6", "#e0915a"]; // oro, argento, bronzo nei colori del gioco
+
+// tronca con … perché stia in w unità
+function fit(s: string, w: number, size: number): string {
+  g.font = `${size}px ${FONT}`;
+  if (g.measureText(s).width <= w) return s;
+  let t = s;
+  while (t.length > 1 && g.measureText(t + "…").width > w) t = t.slice(0, -1);
+  return t.trimEnd() + "…";
+}
+
+function pill(x: number, y: number, k: number): number {
+  const w = 24 * k;
+  const h = 15 * k;
+  rr(x, y - h / 2, w, h, h / 2);
+  g.fillStyle = "#ff4f8b";
+  g.fill();
+  g.lineWidth = 2 * k;
+  g.strokeStyle = INK;
+  g.stroke();
+  text("TU", x + w / 2, y + 0.5 * k, 10 * k, "#fff", { stroke: 0 });
+  return w;
+}
+
+// nome (o "Zanzara #TAG" in grigio) con la pillola TU; align centro o sinistra
+function who(r: { tag: string; name: string | null; me?: boolean }, x: number, y: number, w: number, size: number, align: "center" | "left", k: number) {
+  const pw = r.me ? 24 * k + 4 * k : 0;
+  const full = displayName(r);
+  g.font = `${size}px ${FONT}`;
+  // un nome lungo prima si stringe un po', poi si tronca
+  if (g.measureText(full).width > w - pw) size = Math.max(size * 0.82, Math.min(size, (size * (w - pw)) / g.measureText(full).width));
+  const s = fit(full, w - pw, size);
+  g.font = `${size}px ${FONT}`;
+  const tw = g.measureText(s).width;
+  const x0 = align === "center" ? x - (tw + pw) / 2 : x;
+  text(s, x0, y, size, r.name ? INK : MUTED, { stroke: 0, align: "left" });
+  if (r.me) pill(x0 + tw + 4 * k, y, k);
+}
+
+function crown(x: number, y: number, k: number) {
+  g.save();
+  g.translate(x, y);
+  g.scale(k, k);
+  g.beginPath();
+  g.moveTo(-11, 6);
+  g.lineTo(-12, -5);
+  g.lineTo(-6, 0);
+  g.lineTo(0, -8);
+  g.lineTo(6, 0);
+  g.lineTo(12, -5);
+  g.lineTo(11, 6);
+  g.closePath();
+  g.fillStyle = "#ffd23f";
+  g.fill();
+  g.lineWidth = 2.2;
+  g.lineJoin = "round";
+  g.strokeStyle = INK;
+  g.stroke();
+  g.fillStyle = "#ff4f8b";
+  g.beginPath();
+  g.arc(0, 2, 2, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+}
+
+// podio dei primi 3: 2° a sinistra, 1° al centro più alto, 3° a destra; base = linea su cui poggiano
+function podium(rows: Row[], cx: number, base: number, w: number, k: number) {
+  const gap = 6 * k;
+  const cw = (w - gap * 2) / 3.1;
+  const order = [1, 0, 2];
+  const hs = [44, 30, 20];
+  let x = cx - w / 2;
+  for (const i of order) {
+    const colW = i === 0 ? cw * 1.1 : cw;
+    const r = rows[i];
+    if (r) {
+      const h = hs[i] * k;
+      const t = base - h;
+      rr(x, t, colW, h + 2, [9 * k, 9 * k, 0, 0]);
+      g.fillStyle = MEDAL[i];
+      g.fill();
+      g.lineWidth = 3 * k;
+      g.strokeStyle = INK;
+      g.stroke();
+      // riflesso da giocattolo in vinile
+      g.fillStyle = "rgba(255,255,255,0.45)";
+      rr(x + 5 * k, t + 4 * k, colW - 10 * k, 4 * k, 2 * k);
+      g.fill();
+      text(String(i + 1), x + colW / 2, t + h / 2 + 2 * k, (i === 0 ? 24 : 20) * k, "#fff", { stroke: 4 * k });
+      text(String(r.score), x + colW / 2, t - 10 * k, 15 * k, r.me ? "#ff4f8b" : INK, { stroke: 0 });
+      who(r, x + colW / 2, t - 25 * k, colW + gap - 2, 13 * k, "center", k);
+      if (i === 0) crown(x + colW / 2, t - 44 * k, k);
+    }
+    x += colW + gap;
+  }
+}
+
+function listRow(r: { rank: number; tag: string; name: string | null; score: number; me?: boolean }, px: number, pw: number, y: number) {
+  if (r.me) {
+    rr(px + 8, y - 10, pw - 16, 20, 8);
+    g.fillStyle = "#ffe0ec";
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = INK;
+    g.stroke();
+  }
+  text(String(r.rank), px + 18, y, 14, MUTED, { stroke: 0, align: "left" });
+  const sc = String(r.score);
+  g.font = `16px ${FONT}`;
+  const sw = g.measureText(sc).width;
+  text(sc, px + pw - 18, y, 16, r.me ? "#ff4f8b" : INK, { stroke: 0, align: "right" });
+  who(r, px + 46, y, pw - 18 - sw - 10 - 46, 14, "left", 1);
+}
+
+// titolo: il podio piccolo poggia sul pavimento del balcone, la tua posizione sulle piastrelle
+function drawTitleBoard() {
+  if (lb && lb.rows.length) {
+    const w = Math.min(240, VW - 40);
+    rr(VW / 2 - w / 2 - 8, FLOOR - 74, w + 16, 76, 12);
+    g.fillStyle = "rgba(255,244,224,0.88)";
+    g.fill();
+    g.lineWidth = 2.5;
+    g.strokeStyle = INK;
+    g.stroke();
+    podium(lb.rows, VW / 2, FLOOR, w, 0.72);
+  }
+  const me = lb?.me;
+  if (me?.rank) {
+    const inTop = me.rank <= 3;
+    const line = inTop ? `sei ${me.rank}° in classifica` : `TU: ${me.rank}° con ${me.score}`;
+    text(line, VW / 2, FLOOR + 22, 14, "#fff", { stroke: 3 });
+    text("tocca (o spazio) per volare", VW / 2, FLOOR + 48, 13, "#ffe9d6", { stroke: 3 });
+  } else text("tocca (o spazio) per volare", VW / 2, FLOOR + 30, 14, "#fff", { stroke: 3 });
 }
 
 function drawParts() {
