@@ -1,4 +1,4 @@
-import { initAudio, isMuted, sfx, startMusic, toggleMute } from "./audio";
+import { initAudio, isMuted, sfx, startMusic, stopMusic, toggleMute } from "./audio";
 import { board, displayName, player, setNick, submit, type Board, type Row } from "./scores";
 
 // Zanzara Tigre: una zanzara tigre vola di notte tra i balconi d'estate, schivando le racchette elettriche.
@@ -92,7 +92,7 @@ function layout() {
 }
 
 // ---------- stato ----------
-type State = "title" | "ready" | "play" | "sting" | "dying" | "over";
+type State = "title" | "ready" | "play" | "sting" | "rick" | "dying" | "over";
 type Kind = "fixed" | "shake" | "smoke" | "uv" | "gecko";
 type Col = {
   x: number;
@@ -139,8 +139,8 @@ let cause: Cause = "racket";
 let gold = false; // zanzara dorata dopo l'easter egg
 let egg: { x: number; px: number; y: number; done: boolean } | null = null;
 let stingT = 0;
-const devImg = new Image();
-devImg.src = "art/davide.webp";
+const duckImg = new Image(); // la paperella del canale, nella finestra dopo la racchetta 42
+duckImg.src = "art/paperella.webp";
 
 function loadBest(): number {
   try {
@@ -239,7 +239,7 @@ function addCol(x: number, force?: { kind: Kind; gy: number }) {
   });
   nextGap = SPACING + (Math.random() - 0.5) * 40 * t + (k === "gecko" || k === "uv" ? 24 : 0);
   if (n === EGG_AT) {
-    // la finestra dello sviluppatore, fuori dalla traiettoria naturale
+    // la finestra della paperella, fuori dalla traiettoria naturale
     nextGap = 250;
     const up = gy > FLOOR / 2;
     egg = { x: x + 125, px: x + 125, y: Math.max(70, Math.min(FLOOR - 70, gy + (up ? -115 : 115))), done: false };
@@ -326,7 +326,38 @@ function press() {
     state = "play";
     flap();
   } else if (state === "play") flap();
+  else if (state === "rick" && rickT > 2.5) closeRick();
   else if (state === "over" && overDelay <= 0) toReady();
+}
+
+// ---------- easter egg: dopo la puntura, il rickroll ----------
+// Il video ufficiale da YouTube per qualche secondo (dal ritornello); un tocco dopo 2,5 s o la fine lo chiudono.
+// Non nelle registrazioni (?bot, ?cover, ?norick): lì il reel monta il suo.
+const RICK = !BOT && !COVER && !qs.has("norick");
+const RICK_LEN = 9;
+let rickT = 0;
+let rickEl: HTMLDivElement | null = null;
+function openRick() {
+  state = "rick";
+  rickT = 0;
+  stopMusic();
+  rickEl = document.createElement("div");
+  rickEl.className = "rick";
+  const mute = isMuted() ? "&mute=1" : "";
+  rickEl.innerHTML = `<p>QUACK?</p><iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&start=43&controls=0&playsinline=1&rel=0${mute}" allow="autoplay; encrypted-media" title="Never Gonna Give You Up"></iframe><p class="sub">SEI STATO RICKROLLATO</p>`;
+  document.body.append(rickEl);
+}
+function closeRick() {
+  rickEl?.remove();
+  rickEl = null;
+  startMusic();
+  resumeGold();
+}
+function resumeGold() {
+  state = "play";
+  gold = true;
+  z.vy = FLAP * 0.7;
+  z.wing = 1;
 }
 
 function flap() {
@@ -426,15 +457,18 @@ function step(dt: number) {
   }
 
   if (state === "sting") {
-    // easter egg: tutto fermo mentre lo sviluppatore si gonfia
+    // easter egg: tutto fermo mentre alla paperella cresce il bernoccolo
     stingT += dt;
     z.y += (egg!.y - z.y) * Math.min(1, dt * 8);
     if (stingT > 2.6) {
-      state = "play";
-      gold = true;
-      z.vy = FLAP * 0.7;
-      z.wing = 1;
+      if (RICK) openRick();
+      else resumeGold();
     }
+    return;
+  }
+  if (state === "rick") {
+    rickT += dt;
+    if (rickT > RICK_LEN) closeRick();
     return;
   }
 
@@ -1048,7 +1082,7 @@ function gecko(c: Col, top: number) {
   }
 }
 
-// finestra aperta con lo sviluppatore dentro (easter egg)
+// finestra aperta con la paperella dentro (easter egg)
 function devWindow(x: number, y: number, stung: boolean) {
   const w = 54;
   const h = 64;
@@ -1066,8 +1100,8 @@ function devWindow(x: number, y: number, stung: boolean) {
   g.fill();
   g.save();
   g.clip();
-  if (devImg.complete && devImg.naturalWidth) g.drawImage(devImg, -w / 2 - 2, -h / 2 + 8, w + 4, w + 4);
-  if (stung) bumpOn(-4, -h / 2 + 16, 3.2);
+  if (duckImg.complete && duckImg.naturalWidth) g.drawImage(duckImg, -w / 2 - 2, -h / 2 + 8, w + 4, w + 4);
+  if (stung) bumpOn(-5, -h / 2 + 10, 3.2);
   // tende rosa
   g.fillStyle = "#ff8fb4";
   g.beginPath();
@@ -1126,24 +1160,24 @@ function drawSting() {
   g.strokeStyle = INK;
   g.lineWidth = 4;
   g.stroke();
-  if (devImg.complete && devImg.naturalWidth && size > 4) {
+  if (duckImg.complete && duckImg.naturalWidth && size > 4) {
     g.save();
     rr(-size / 2, -size / 2, size, size, 12);
     g.clip();
-    g.drawImage(devImg, -size / 2, -size / 2, size, size);
+    g.drawImage(duckImg, -size / 2, -size / 2, size, size);
     // il bernoccolo cresce sulla fronte
     const b = Math.max(0, Math.min(1, (t - 0.45) * 1.6));
-    if (b > 0) bumpOn(-size * 0.07, -size * 0.335, size * (0.02 + 0.045 * b) * (1 + 0.06 * Math.sin(t * 18)));
+    if (b > 0) bumpOn(-size * 0.1, -size * 0.43, size * (0.02 + 0.045 * b) * (1 + 0.06 * Math.sin(t * 18)));
     g.restore();
   }
   g.restore();
   // la zanzara che punge
   if (t < 0.55) mosquito(VW / 2 + 40 - t * 30, cy - size * 0.32, 0.5, 1.6);
   else mosquito(VW / 2 + 70 + (t - 0.55) * 160, cy - size * 0.4 - (t - 0.55) * 120, -0.4, 1.6);
-  if (t > 0.5) text("AHIA!", VW / 2 - size * 0.3, cy - size * 0.38, 30, "#ff5a6e", { font: MARKER, shadow: INK });
+  if (t > 0.5) text("QUACK!", VW / 2 + size * 0.28, cy - size * 0.38, 30, "#ff5a6e", { font: MARKER, shadow: INK });
   if (t > 0.9) {
     text("HAI PUNTO", VW / 2, cy + size / 2 + 34, 30, "#fff", { font: MARKER, shadow: "#ff4f8b" });
-    text("LO SVILUPPATORE", VW / 2, cy + size / 2 + 68, 26, "#ffd23f", { font: MARKER, shadow: "#3a8bff" });
+    text("LA PAPERELLA", VW / 2, cy + size / 2 + 68, 26, "#ffd23f", { font: MARKER, shadow: "#3a8bff" });
   }
   if (t > 1.6) text("zanzara d'oro sbloccata", VW / 2, cy + size / 2 + 100, 15, "#ffe28a", { stroke: 3 });
 }
