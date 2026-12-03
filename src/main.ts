@@ -61,11 +61,17 @@ if (hasPad) {
   pad.hidden = false;
   document.body.classList.add("has-pad");
 }
-const padHeight = () => (pad.hidden ? 0 : pad.getBoundingClientRect().height);
+// la barra sta sotto (verticale) o a destra (telefono in orizzontale): si toglie lo spazio che occupa
+const padSize = () => {
+  if (pad.hidden) return { w: 0, h: 0 };
+  const r = pad.getBoundingClientRect();
+  return r.width < window.innerWidth * 0.6 ? { w: r.width, h: 0 } : { w: 0, h: r.height };
+};
 
 function layout() {
-  const w = window.innerWidth;
-  const h = window.innerHeight - padHeight();
+  const ps = padSize();
+  const w = window.innerWidth - ps.w;
+  const h = window.innerHeight - ps.h;
   S = Math.min(h / VH, w / 300);
   VW = Math.round(Math.max(300, Math.min(COVER ? 800 : 420, w / S)));
   const dpr = window.devicePixelRatio || 1;

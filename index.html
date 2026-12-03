@@ -15,6 +15,7 @@
       :root {
         --ink: #14122b;
         --pad-h: calc(clamp(96px, 16vh, 132px) + env(safe-area-inset-bottom));
+        --pad-w: calc(clamp(150px, 22vw, 200px) + env(safe-area-inset-right));
       }
       html,
       body {
@@ -56,6 +57,23 @@
       }
       .pad[hidden] {
         display: none;
+      }
+      /* telefono in orizzontale: la barra diventa una colonna a destra (sotto il pollice), il gioco resta alto */
+      @media (orientation: landscape) and (max-height: 540px) {
+        body.has-pad {
+          align-items: center;
+          padding-bottom: 0;
+          padding-right: var(--pad-w);
+        }
+        .pad {
+          left: auto;
+          top: 0;
+          height: auto;
+          width: var(--pad-w);
+          padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) 14px;
+          border-top: 0;
+          border-left: 4px solid var(--ink);
+        }
       }
       .pad button {
         font: 30px/1 "Lilita One", sans-serif;
